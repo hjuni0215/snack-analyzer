@@ -1,137 +1,267 @@
-<title>한입 영양계산</title>
-<meta name="claude:viewport-fit-sides" content="cover">
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한입 영양계산 (웹캠)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
 <style>
-  /* Layout: two panes (photo | label), stacking on phones. The result is drawn as a Korean 영양정보 box. */
+  /* Layout: camera pane | Korean-style 영양정보 box; stacks on narrow windows. */
   :root {
-    --bg: #f3f5f2;
-    --surface: #ffffff;
-    --ink: #17201b;
-    --muted: #5d6a62;
-    --line: #d5dcd6;
-    --accent: #0f6b4f;
-    --accent-ink: #ffffff;
-    --accent-soft: #e1efe8;
-    --warn: #9a5b00;
-    --warn-soft: #fbefd9;
-    --bad: #b3261e;
-    --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
-    --font-num: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --bg: #f3f5f2; --surface: #ffffff; --ink: #17201b; --muted: #5d6a62; --line: #d5dcd6;
+    --accent: #0f6b4f; --accent-ink: #ffffff; --accent-soft: #e1efe8; --warn: #9a5b00; --warn-soft: #fbefd9; --bad: #b3261e;
+    --font-body: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    --font-num: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
+    :root {
       --bg: #111613; --surface: #1a211d; --ink: #e8eee9; --muted: #9aa8a0; --line: #2f3a34;
       --accent: #4cc497; --accent-ink: #0b1a13; --accent-soft: #1d3329; --warn: #f0b54f; --warn-soft: #3a2c12; --bad: #ff8a80;
       color-scheme: dark;
     }
   }
-  :root[data-theme="dark"] {
-    --bg: #111613; --surface: #1a211d; --ink: #e8eee9; --muted: #9aa8a0; --line: #2f3a34;
-    --accent: #4cc497; --accent-ink: #0b1a13; --accent-soft: #1d3329; --warn: #f0b54f; --warn-soft: #3a2c12; --bad: #ff8a80;
-    color-scheme: dark;
-  }
   * { box-sizing: border-box; }
-  body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding-block: 28px 48px;
-    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-  header { display: grid; gap: 4px; margin-bottom: 22px; }
-  h1 { margin: 0; font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; }
-  header p { margin: 0; color: var(--muted); max-width: 60ch; }
-  .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 20px; align-items: start; }
-  @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  [hidden] { display: none !important; } /* keep hidden buttons/overlays hidden even when a class sets display */
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { font-size: .78rem; padding: 3px 10px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+  .pill.ok { background: var(--accent-soft); color: var(--accent); }
+  .grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 20px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .pane { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
 
-  /* Photo pane */
-  .drop { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; max-width: 100%; border: 2px dashed var(--line);
-    border-radius: 10px; background: var(--bg); overflow: hidden; cursor: pointer; text-align: center; color: var(--muted); }
-  .drop.over { border-color: var(--accent); background: var(--accent-soft); }
-  .drop img { width: 100%; height: 100%; object-fit: contain; }
-  .drop .hint { display: grid; gap: 6px; padding: 16px; }
-  .drop .hint strong { color: var(--ink); font-size: 1.05rem; }
+  .stage { position: relative; aspect-ratio: 4 / 3; max-width: 100%; background: #0c0f0d; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+  .stage video, .stage img { width: 100%; height: 100%; object-fit: contain; }
+  .stage .msg { color: #c9d3cd; text-align: center; padding: 20px; display: grid; gap: 6px; }
+  .stage .tag { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,.6); color: #fff; font-size: .75rem; padding: 3px 9px; border-radius: 999px; }
+  .stage .scan { position: absolute; bottom: 10px; left: 10px; right: 10px; text-align: center; background: rgba(0,0,0,.6); color: #fff;
+    font-size: .82rem; padding: 5px 10px; border-radius: 8px; font-family: var(--font-num); }
+  .stage .scan.hit { background: #0f6b4f; }
+  .stage.over { outline: 3px dashed var(--accent); outline-offset: -6px; }
+  /* Guided capture: a progress ring the product should sit inside, like fingerprint enrolment */
+  .guide { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .guide .ring { height: 78%; aspect-ratio: 1; max-width: 90%; transform: rotate(-90deg); }
+  .guide .ring circle { fill: none; stroke-width: 5; }
+  .guide .ring .track { stroke: rgba(255,255,255,.35); stroke-dasharray: 4 6; }
+  .guide .ring .bar { stroke: #4cc497; stroke-linecap: round; stroke-dasharray: 326.73; stroke-dashoffset: 326.73; transition: stroke-dashoffset .35s ease; }
+  .guide .gtext { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: grid; gap: 2px; text-align: center;
+    background: rgba(0,0,0,.65); color: #fff; padding: 8px 16px; border-radius: 12px; min-width: 60%; }
+  .guide .gtext strong { font-family: var(--font-num); font-size: 1.1rem; }
+  .guide .gtext span { font-size: .95rem; }
+  .guide .gstop { position: absolute; top: 10px; right: 10px; pointer-events: auto; }
+  .stage .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  .stage .flash.on { animation: flash .35s ease-out; }
+  @keyframes flash { from { opacity: .55; } to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .stage .flash.on { animation: none; } .guide .ring .bar { transition: none; } }
+  /* Phones: portrait camera box, 16px inputs (stops iOS zoom-on-focus), tighter padding */
+  @media (max-width: 600px) {
+    .wrap { padding: 14px 12px 40px; }
+    .pane { padding: 14px; }
+    .stage { aspect-ratio: 3 / 4; }
+    h1 { font-size: 1.35rem; }
+    input, select { font-size: 16px !important; }
+    .guide .gtext { min-width: 80%; bottom: 10px; }
+    .guide .gtext span { font-size: .9rem; }
+    .btn.big { width: 100%; justify-content: center; }
+  }
+  .touch-only { display: none; }
+  @media (pointer: coarse) { .touch-only { display: inline; } .mouse-only { display: none; } }
+  .xfer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding-top: 12px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .btn { appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500;
-    padding: 10px 16px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    padding: 10px 16px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
   .btn:hover { border-color: var(--accent); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.big { padding: 12px 22px; font-size: 1.05rem; }
+  .btn.sm { padding: 6px 12px; font-size: .85rem; }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
-  .btn:focus-visible, input:focus-visible, select:focus-visible, .drop:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   label.field { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
-  input[type="text"], input[type="number"], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 8px; padding: 9px 10px; min-width: 0; }
+  input[type="text"], input[type="password"], input[type="number"], input[type="search"], select { font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; min-width: 0; }
   .status { min-height: 1.5em; font-size: .9rem; color: var(--muted); }
   .status.err { color: var(--bad); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .ocr { display: grid; gap: 6px; }
+  .ocr b { font-size: .85rem; color: var(--muted); font-weight: 500; }
 
-  /* Result pane */
+  details.key { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
+  details.key summary { cursor: pointer; font-weight: 500; }
+  details.key .body { display: grid; gap: 14px; margin-top: 12px; }
+  details.key p { margin: 0; color: var(--muted); font-size: .86rem; }
+  .keyitem { display: grid; gap: 6px; }
+  .keyitem > span { font-weight: 500; font-size: .92rem; }
+  .keyrow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+  @media (max-width: 560px) { .keyrow { grid-template-columns: minmax(0, 1fr); } }
+
   .ident { display: grid; gap: 6px; }
-  .ident h2 { margin: 0; font-size: 1.35rem; letter-spacing: -0.01em; text-wrap: balance; }
+  .ident h2 { margin: 0; font-size: 1.35rem; letter-spacing: -0.01em; }
   .ident .brand { color: var(--muted); font-size: .9rem; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { font-size: .75rem; font-weight: 500; letter-spacing: .02em; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .chip { font-size: .75rem; font-weight: 500; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .amount { display: grid; gap: 8px; padding: 14px; border-radius: 10px; background: var(--bg); }
-  .amount .row input { width: 6.5em; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+  .amount .row input { width: 6.5em; font-family: var(--font-num); }
   .amount .grams { font-family: var(--font-num); color: var(--muted); font-size: .9rem; }
-  .quick .btn { padding: 6px 12px; font-size: .85rem; }
 
-  /* Korean-style nutrition facts box */
-  .facts { border: 2px solid var(--ink); border-radius: 4px; padding: 0; font-variant-numeric: tabular-nums; }
-  .facts .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap;
-    background: var(--ink); color: var(--bg); padding: 10px 14px; }
-  .facts .top b { font-size: 1.2rem; letter-spacing: -0.01em; }
+  .facts { border: 2px solid var(--ink); border-radius: 4px; font-variant-numeric: tabular-nums; }
+  .facts .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; background: var(--ink); color: var(--bg); padding: 10px 14px; }
+  .facts .top b { font-size: 1.2rem; }
   .facts .top .kcal { font-family: var(--font-num); font-size: 1.5rem; font-weight: 600; }
   .facts .top .basis { font-size: .8rem; opacity: .85; }
   .facts table { width: 100%; border-collapse: collapse; }
   .facts th, .facts td { padding: 7px 14px; border-top: 1px solid var(--line); text-align: left; font-weight: 500; }
-  .facts thead th { font-size: .75rem; color: var(--muted); letter-spacing: .04em; border-top: none; padding-top: 9px; }
-  .facts td.v, .facts th.v { text-align: right; font-family: var(--font-num); }
+  .facts thead th { font-size: .75rem; color: var(--muted); border-top: none; padding-top: 9px; }
+  .facts .v { text-align: right; font-family: var(--font-num); }
   .facts tr.sub th { padding-left: 30px; font-weight: 400; color: var(--muted); }
   .facts .bar { display: block; height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
   .facts .bar i { display: block; height: 100%; background: var(--accent); }
   .facts .bar i.hi { background: var(--warn); }
   .facts .foot { padding: 8px 14px; border-top: 2px solid var(--ink); font-size: .75rem; color: var(--muted); }
   .notes { font-size: .9rem; color: var(--muted); margin: 0; }
-  .empty { color: var(--muted); }
-  @media (prefers-reduced-motion: no-preference) { .facts { transition: opacity .2s; } }
   .busy .facts { opacity: .45; }
-</style>
 
+  .teach { border: 1px dashed var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+  .teach:focus, .teach:focus-within { border-color: var(--accent); outline: none; background: var(--accent-soft); }
+  .teach b { font-size: .92rem; }
+  .teach p { margin: 0; font-size: .82rem; color: var(--muted); }
+  .memory { margin-top: 20px; }
+  .memory h3 { margin: 0; font-size: 1.05rem; }
+  .memlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .mem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+  .mem img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: var(--bg); }
+  .mem .t { min-width: 0; }
+  .mem .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mem .t small { color: var(--muted); }
+  .mem button { padding: 4px 10px; font-size: .78rem; }
+  .empty { color: var(--muted); font-size: .9rem; margin: 0; }
+  .mem { cursor: pointer; }
+  .mem:hover { border-color: var(--accent); }
+  .mem .acts { display: flex; gap: 4px; }
+  .reg { display: grid; gap: 14px; padding: 16px; border: 2px solid var(--accent); border-radius: 12px; }
+  .reg h4 { margin: 0; font-size: 1.05rem; }
+  .regGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .thumbs figure { position: relative; margin: 0; }
+  .thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; display: block; }
+  .thumbs button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none;
+    background: var(--ink); color: var(--bg); cursor: pointer; font-size: 13px; line-height: 22px; padding: 0; }
+  fieldset.nut { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+  fieldset.nut legend { font-weight: 500; padding: 0 4px; }
+  fieldset.nut label.opt { display: inline-flex; gap: 6px; align-items: center; font-size: .92rem; }
+  .nutGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .nutGrid input { width: 100%; font-family: var(--font-num); }
+  .hint { font-size: .82rem; color: var(--muted); margin: 0; }
+</style>
+</head>
+<body>
 <main class="wrap">
   <header>
-    <h1>한입 영양계산</h1>
-    <p>과자 봉지나 음식을 찍으면 이름과 칼로리, 영양성분을 알려줘요. 먹은 양을 정하면 그만큼으로 다시 계산해요.</p>
+    <div>
+      <h1>한입 영양계산</h1>
+      <p>바코드를 비추면 제품명과 영양성분이 나와요. 한 번 찾은 제품은 사진만으로도 알아봐요.</p>
+    </div>
+    <div class="pills" id="pills"></div>
   </header>
 
+  <details class="key" id="keyBox">
+    <summary>인증키 설정</summary>
+    <div class="body">
+      <p>키는 이 PC의 이 브라우저에만 저장되고, 조회할 때 해당 기관 서버로만 보내져요. 이 파일이나 키를 다른 사람과 공유하지 마세요.</p>
+      <div class="keyitem">
+        <span>① 식품안전나라 인증키 · 바코드로 제품명 찾기</span>
+        <p>foodsafetykorea.go.kr에서 무료로 받아요. 비워 두면 체험용 키로 조회해요.</p>
+        <div class="keyrow">
+          <input id="k_food" type="password" autocomplete="off" spellcheck="false" aria-label="식품안전나라 인증키">
+          <button class="btn primary" type="button" data-save="food">저장</button>
+          <button class="btn" type="button" data-clear="food">지우기</button>
+        </div>
+      </div>
+      <div class="keyitem">
+        <span>② 공공데이터포털 인증키 · 영양성분 찾기</span>
+        <p>data.go.kr의 ‘식품의약품안전처_식품영양성분DB정보’에서 무료로 받아요. 일반 인증키(Decoding)를 넣으세요.</p>
+        <div class="keyrow">
+          <input id="k_nutri" type="password" autocomplete="off" spellcheck="false" aria-label="공공데이터포털 인증키">
+          <button class="btn primary" type="button" data-save="nutri">저장</button>
+          <button class="btn" type="button" data-clear="nutri">지우기</button>
+        </div>
+      </div>
+      <div class="keyitem">
+        <span>③ Claude API 키 (선택) · 바코드 없는 음식 분석</span>
+        <p>있으면 바코드가 없는 음식이나 요리도 사진으로 분석해요. 없어도 바코드 조회는 돼요. 사용한 만큼 요금이 나가요.</p>
+        <div class="keyrow">
+          <input id="k_claude" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." aria-label="Claude API 키">
+          <button class="btn primary" type="button" data-save="claude">저장</button>
+          <button class="btn" type="button" data-clear="claude">지우기</button>
+        </div>
+      </div>
+    </div>
+  </details>
+
   <div class="grid">
-    <section class="pane" aria-label="사진">
-      <label class="drop" id="drop" for="photo" tabindex="0">
-        <img id="preview" alt="올린 음식 사진" hidden>
-        <span class="hint" id="dropHint">
-          <strong>사진 찍기 또는 올리기</strong>
-          <span>폰에서는 카메라가 바로 열려요.<br>PC에서는 사진 파일을 고르거나 끌어다 놓거나 붙여넣기(Ctrl+V) 하세요.</span>
-        </span>
-      </label>
-      <input id="photo" class="sr" type="file" accept="image/jpeg,image/png,image/webp,image/gif" capture="environment">
-      <label class="field" for="extra">추가 설명 (선택)
-        <input id="extra" type="text" placeholder="예: 편의점 참치마요 삼각김밥, 반쯤 먹은 상태">
-      </label>
+    <section class="pane" aria-label="카메라">
+      <div class="stage" id="stage">
+        <video id="video" autoplay playsinline muted hidden></video>
+        <img id="shot" alt="찍은 사진" hidden>
+        <div class="msg" id="stageMsg"><strong>카메라 켜는 중…</strong><span>브라우저가 카메라 권한을 물으면 허용을 눌러 주세요.</span></div>
+        <span class="tag" id="stageTag" hidden></span>
+        <span class="scan" id="scanTag" hidden>바코드를 찾는 중…</span>
+        <div class="flash" id="flash"></div>
+        <div class="guide" id="guide" hidden>
+          <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52"></circle>
+            <circle class="bar" id="ringBar" cx="60" cy="60" r="52"></circle>
+          </svg>
+          <div class="gtext" role="status" aria-live="polite"><strong id="gCount">0 / 12</strong><span id="gMsg">준비하세요</span></div>
+          <button class="btn sm gstop" id="gStop" type="button">여기까지만</button>
+        </div>
+      </div>
       <div class="row">
-        <label class="btn" for="photo">사진 고르기</label>
-        <button class="btn primary" id="analyze" type="button" disabled>분석하기</button>
+        <button class="btn primary big" id="snap" type="button" disabled>찍기</button>
+        <button class="btn" id="retake" type="button" hidden>다시 찍기</button>
         <button class="btn" id="stop" type="button" hidden>멈추기</button>
+      </div>
+      <div class="row">
+        <label class="sr" for="camSel">카메라 선택</label>
+        <select id="camSel" hidden></select>
+        <label class="btn sm" for="file">사진 파일 올리기</label>
+        <input id="file" class="sr" type="file" accept="image/jpeg,image/png,image/webp">
+      </div>
+      <form class="search" id="searchForm">
+        <label class="sr" for="q">제품명으로 찾기</label>
+        <input id="q" type="search" placeholder="제품명으로 직접 찾기 (예: 새우깡)">
+        <button class="btn" type="submit">찾기</button>
+      </form>
+      <div class="ocr" id="ocrBox" hidden>
+        <b>봉지에서 읽은 글자 · 누르면 그 이름으로 찾아요</b>
+        <div class="row" id="ocrChips"></div>
       </div>
       <div class="status" id="status" role="status" aria-live="polite"></div>
     </section>
 
-    <section class="pane" id="resultPane" aria-label="분석 결과">
+    <section class="pane" id="resultPane" aria-label="결과">
       <div class="ident">
         <div class="chips" id="chips"></div>
         <h2 id="name">—</h2>
         <div class="brand" id="brand"></div>
       </div>
-
+      <div class="row" id="matchRow" hidden>
+        <label class="sr" for="matchSel">다른 검색 결과</label>
+        <select id="matchSel" style="flex:1; min-width:0"></select>
+      </div>
+      <div class="row" id="links"></div>
       <div class="amount">
         <div class="row">
           <label class="sr" for="qty">먹은 양</label>
@@ -140,10 +270,9 @@
           <select id="unit"></select>
           <span class="grams" id="grams"></span>
         </div>
-        <div class="row quick" id="quick"></div>
+        <div class="row" id="quick"></div>
       </div>
-
-      <div class="facts" id="facts">
+      <div class="facts">
         <div class="top">
           <div><b>영양정보</b><div class="basis" id="basis"></div></div>
           <div class="kcal" id="kcal">— kcal</div>
@@ -155,38 +284,954 @@
         <div class="foot">1일 영양성분 기준치에 대한 비율(%)은 2,000kcal 기준이에요. 개인의 필요 열량에 따라 다를 수 있어요.</div>
       </div>
       <p class="notes" id="notes"></p>
+      <div class="teach" id="teach" tabindex="0" hidden>
+        <b id="teachTitle">이 제품을 사진으로 기억시키기</b>
+        <p>3장 이상이면 다음부터 바코드 없이 사진만으로 알아봐요. <span class="mouse-only">네이버·구글 이미지에서 <strong>이미지 복사</strong> 후 이 상자를 누르고 Ctrl+V 해도 돼요.</span><span class="touch-only">검색앱 이미지는 길게 눌러 저장한 뒤 ‘사진 파일 추가’로 넣으세요.</span></p>
+        <div class="row">
+          <button class="btn sm primary" id="teachAuto" type="button">움직이며 자동 추가</button>
+          <button class="btn sm" id="teachCam" type="button">1장 추가</button>
+          <label class="btn sm" for="teachFile">사진 파일 추가</label>
+          <input id="teachFile" class="sr" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        </div>
+      </div>
     </section>
   </div>
+
+  <section class="pane memory" aria-label="기억한 제품">
+    <div class="row" style="justify-content: space-between">
+      <h3 id="memTitle">기억한 제품</h3>
+      <div class="row">
+        <label class="field" for="matchMin" style="min-width:200px">알아보는 기준 <span id="matchVal"></span>
+          <input id="matchMin" type="range" min="55" max="90" step="1">
+        </label>
+        <button class="btn sm primary" id="newBtn" type="button">새 제품 직접 등록</button>
+        <button class="btn sm" id="bgBtn" type="button">빈 배경 기억시키기</button>
+      </div>
+    </div>
+
+    <form class="reg" id="regForm" hidden novalidate>
+      <h4 id="regTitle">새 제품 등록</h4>
+      <div class="regGrid">
+        <label class="field" for="r_name">제품명 (필수)<input id="r_name" type="text" placeholder="예: 새우깡"></label>
+        <label class="field" for="r_brand">제조사<input id="r_brand" type="text" placeholder="예: 농심"></label>
+        <label class="field" for="r_code">바코드 숫자 (선택)<input id="r_code" type="text" inputmode="numeric" placeholder="예: 8801043014809"></label>
+      </div>
+
+      <div class="teach" id="regPhotos" tabindex="0">
+        <b>사진 <span id="r_count">0</span>장 · 3장 이상 추천</b>
+        <p>앞면이 잘 보이게 각도와 거리를 바꿔 가며 넣어 주세요. <span class="mouse-only">네이버·구글 이미지는 <strong>이미지 복사</strong> 후 이 상자를 누르고 Ctrl+V.</span><span class="touch-only">검색앱 이미지는 길게 눌러 저장한 뒤 ‘사진 파일 추가’로 넣으세요.</span></p>
+        <div class="row">
+          <button class="btn sm primary" id="r_auto" type="button">움직이며 자동 등록</button>
+          <button class="btn sm" id="r_cam" type="button">1장씩 찍기</button>
+          <label class="btn sm" for="r_file">사진 파일 추가</label>
+          <input id="r_file" class="sr" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        </div>
+        <div class="thumbs" id="r_thumbs"></div>
+      </div>
+
+      <fieldset class="nut">
+        <legend>영양성분</legend>
+        <div class="row">
+          <label class="opt"><input type="radio" name="r_nsrc" value="none" checked> 나중에</label>
+          <label class="opt"><input type="radio" name="r_nsrc" value="db"> 식약처 DB에서 찾기</label>
+          <label class="opt"><input type="radio" name="r_nsrc" value="manual"> 포장지 보고 직접 입력</label>
+        </div>
+        <div id="r_db" hidden>
+          <div class="row">
+            <button class="btn sm" id="r_dbFind" type="button">제품명으로 찾기</button>
+            <label class="sr" for="r_dbSel">찾은 제품</label>
+            <select id="r_dbSel" style="flex:1; min-width:0" hidden></select>
+          </div>
+          <p class="hint" id="r_dbMsg">공공데이터포털 키가 있어야 해요.</p>
+        </div>
+        <div id="r_manual" hidden>
+          <p class="hint">포장지 영양정보 표의 숫자를 그대로 넣으세요. 표 위에 적힌 기준(예: ‘1봉지 90g당’, ‘100g당’)의 g을 첫 칸에 넣으면 돼요. 모르는 칸은 비워 두세요.</p>
+          <div class="nutGrid">
+            <label class="field" for="r_basis">표 기준량 (g)<input id="r_basis" type="number" min="0" step="any" value="100"></label>
+            <label class="field" for="r_kcal">열량 (kcal)<input id="r_kcal" type="number" min="0" step="any"></label>
+            <label class="field" for="r_sodium_mg">나트륨 (mg)<input id="r_sodium_mg" type="number" min="0" step="any"></label>
+            <label class="field" for="r_carb_g">탄수화물 (g)<input id="r_carb_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_sugar_g">당류 (g)<input id="r_sugar_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_fiber_g">식이섬유 (g)<input id="r_fiber_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_fat_g">지방 (g)<input id="r_fat_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_transfat_g">트랜스지방 (g)<input id="r_transfat_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_satfat_g">포화지방 (g)<input id="r_satfat_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_protein_g">단백질 (g)<input id="r_protein_g" type="number" min="0" step="any"></label>
+            <label class="field" for="r_serving">1회 제공량 (g)<input id="r_serving" type="number" min="0" step="any"></label>
+            <label class="field" for="r_package">총 내용량 (g)<input id="r_package" type="number" min="0" step="any"></label>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="row">
+        <button class="btn primary" type="submit" id="r_save">저장</button>
+        <button class="btn" type="button" id="r_cancel">취소</button>
+        <span class="status" id="r_status"></span>
+      </div>
+    </form>
+
+    <p class="hint">카메라 아래에 ‘가장 비슷한 제품’이 뜨는데도 안 나오면 기준을 낮추고, 다른 제품으로 잘못 나오면 기준을 높이세요.</p>
+    <p class="empty" id="memHelp">바코드로 제품을 한 번 찾으면 그때 화면을 3장 찍어서 자동으로 기억해요. 웹캠 앞에 아무것도 없을 때 ‘빈 배경 기억시키기’를 한 번 눌러 두면 잘못 알아보는 일이 줄어요.</p>
+    <div class="memlist" id="memList"></div>
+    <div class="xfer">
+      <button class="btn sm" id="exportBtn" type="button">기억한 제품 내보내기</button>
+      <label class="opt" for="exportKeys" style="display:inline-flex;gap:6px;align-items:center;font-size:.88rem"><input type="checkbox" id="exportKeys"> 인증키도 같이</label>
+      <label class="btn sm" for="importFile">가져오기</label>
+      <input id="importFile" class="sr" type="file" accept=".json,application/json">
+      <p class="hint" style="flex-basis:100%">기억한 제품과 사진은 이 기기에만 저장돼요. PC에서 내보낸 파일을 폰으로 옮겨(카톡 ‘나에게 보내기’ 등) 폰에서 ‘가져오기’ 하면 폰에서도 바로 알아봐요. 인증키를 같이 넣은 파일은 다른 사람에게 보내지 마세요.</p>
+    </div>
+  </section>
 </main>
 
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
-  // 식약처 1일 영양성분 기준치 (2,000kcal)
-  const DV = { carb_g: 324, sugar_g: 100, fiber_g: 25, fat_g: 54, satfat_g: 15, protein_g: 55, sodium_mg: 2000 };
-  const ROWS = [
-    ["sodium_mg", "나트륨", "mg", false],
-    ["carb_g", "탄수화물", "g", false],
-    ["sugar_g", "당류", "g", true],
-    ["fiber_g", "식이섬유", "g", true],
-    ["fat_g", "지방", "g", false],
-    ["transfat_g", "트랜스지방", "g", true],
-    ["satfat_g", "포화지방", "g", true],
-    ["protein_g", "단백질", "g", false],
-  ];
+  // ================= Keys =================
+  const KEYS = { food: "nutricam.foodKey", nutri: "nutricam.nutriKey", claude: "nutricam.apiKey" };
+  const keys = {};
+  const ls = {
+    get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+    set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+  };
+  for (const k in KEYS) keys[k] = ls.get(KEYS[k]);
+  function showKeys() {
+    const p = $("pills");
+    p.replaceChildren(
+      el("span", { className: "pill" + (keys.food ? " ok" : ""), textContent: keys.food ? "바코드 조회 키 ✓" : "바코드 조회: 체험 키" }),
+      el("span", { className: "pill" + (keys.nutri ? " ok" : ""), textContent: keys.nutri ? "영양성분 키 ✓" : "영양성분 키 없음" }),
+      el("span", { className: "pill" + (keys.claude ? " ok" : ""), textContent: keys.claude ? "Claude ✓" : "Claude 없음(선택)" }),
+      el("span", { className: "pill" + (netState === "ready" ? " ok" : ""), textContent: { loading: "사진 인식 준비 중…", ready: "사진 인식 ✓", fail: "사진 인식 못 씀" }[netState] }),
+    );
+    for (const k in KEYS) { const i = $("k_" + k); i.value = ""; i.placeholder = keys[k] ? "저장된 키 있음 (바꾸려면 새로 입력)" : (k === "claude" ? "sk-ant-..." : "인증키 붙여넣기"); }
+    $("keyBox").open = !keys.nutri;
+    updateButtons();
+  }
+  document.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.save, v = $("k_" + k).value.trim();
+    if (!v) return; keys[k] = v; ls.set(KEYS[k], v); showKeys(); status("키를 저장했어요.");
+  });
+  document.querySelectorAll("[data-clear]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.clear; keys[k] = ""; ls.set(KEYS[k], ""); showKeys(); status("키를 지웠어요.");
+  });
 
-  const EXAMPLE = {
-    is_food: true, name: "감자칩 (예시)", brand: "사진을 올리면 실제 결과로 바뀌어요", kind: "packaged", source: "label", confidence: "high",
-    per100g: { kcal: 545, carb_g: 53, sugar_g: 1.5, fiber_g: 4, fat_g: 34, transfat_g: 0, satfat_g: 11, protein_g: 6.5, sodium_mg: 520 },
-    serving_g: 30, package_g: 60, piece_name: "조각", piece_g: 2, default_amount_g: 30,
-    notes: "예시 데이터예요. 실제 제품 값이 아니에요.",
+  // ================= Public data APIs =================
+  const T = (ms) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
+
+  // 식품안전나라: barcode -> product name. C005 = 바코드연계제품정보, I2570 = 유통바코드.
+  async function foodsafety(service, filter) {
+    const key = keys.food || "sample";
+    const url = `https://openapi.foodsafetykorea.go.kr/api/${encodeURIComponent(key)}/${service}/json/1/5/${filter}`;
+    const r = await fetch(url, { signal: T(15000) });
+    const j = await r.json();
+    const box = j[service] || {};
+    const code = box.RESULT?.CODE || "";
+    if (code.startsWith("ERROR") || code === "INFO-300" || code === "INFO-100") throw new Error(`식품안전나라 키를 확인해 주세요. (${box.RESULT?.MSG || code})`);
+    return box.row || [];
+  }
+  async function lookupBarcode(code) {
+    let rows = await foodsafety("C005", `BAR_CD=${code}`);
+    if (rows.length) { const x = rows[0]; return { name: x.PRDLST_NM, maker: x.BSSH_NM, reportNo: x.PRDLST_REPORT_NO, type: x.PRDLST_DCNM }; }
+    rows = await foodsafety("I2570", `BRCD_NO=${code}`);
+    if (rows.length) { const x = rows[0]; return { name: x.PRDT_NM, maker: x.CMPNY_NM, reportNo: x.PRDLST_REPORT_NO, type: x.PRDLST_NM }; }
+    return null;
+  }
+
+  // 공공데이터포털: 식품영양성분DB (values are per SERVING_SIZE, usually 100g).
+  async function nutriSearch(params) {
+    if (!keys.nutri) return null;
+    const k = keys.nutri.includes("%") ? keys.nutri : encodeURIComponent(keys.nutri);
+    const qs = Object.entries(params).map(([a, b]) => `${a}=${encodeURIComponent(b)}`).join("&");
+    const url = `https://apis.data.go.kr/1471000/FoodNtrCpntDbInfo03/getFoodNtrCpntDbInq03?serviceKey=${k}&type=json&pageNo=1&numOfRows=20&${qs}`;
+    const r = await fetch(url, { signal: T(20000) });
+    const txt = await r.text();
+    let j; try { j = JSON.parse(txt); } catch { throw new Error(r.status === 401 || r.status === 403 || /SERVICE_KEY|등록되지 않은/i.test(txt) ? "공공데이터포털 키가 아직 승인되지 않았거나 맞지 않아요. 발급 후 1시간쯤 지나야 쓸 수 있어요." : "영양성분 서버 응답을 읽지 못했어요."); }
+    const code = j.header?.resultCode ?? j.response?.header?.resultCode;
+    if (code && code !== "00") throw new Error(`영양성분 조회 오류: ${j.header?.resultMsg || code}`);
+    const body = j.body || j.response?.body || {};
+    let items = body.items;
+    if (items && !Array.isArray(items)) items = items.item;
+    if (items && !Array.isArray(items)) items = [items];
+    return items || [];
+  }
+  const gOf = (s) => { const m = String(s || "").replace(/,/g, "").match(/([\d.]+)\s*(g|ml|mL|ML|kg|l|L)?/); if (!m) return null; let v = parseFloat(m[1]); const u = (m[2] || "g").toLowerCase(); if (u === "kg" || u === "l") v *= 1000; return v > 0 ? v : null; };
+  const fl = (s) => { const v = parseFloat(String(s ?? "").replace(/,/g, "")); return isFinite(v) && v >= 0 ? v : null; };
+  function fromNutriItem(it, extra = {}) {
+    const basis = gOf(it.SERVING_SIZE) || 100;
+    const k = 100 / basis;
+    const v = (x) => { const n = fl(x); return n == null ? null : n * k; };
+    return {
+      name: it.FOOD_NM_KR, brand: it.MAKER_NM || it.IMP_MANUFAC_NM || "", kind: "packaged", source: "db",
+      per100g: { kcal: v(it.AMT_NUM1), carb_g: v(it.AMT_NUM6), sugar_g: v(it.AMT_NUM7), fiber_g: v(it.AMT_NUM8), fat_g: v(it.AMT_NUM4),
+        transfat_g: v(it.AMT_NUM25), satfat_g: v(it.AMT_NUM24), protein_g: v(it.AMT_NUM3), sodium_mg: v(it.AMT_NUM13) },
+      serving_g: gOf(it.NUTRI_AMOUNT_SERVING), package_g: gOf(it.Z10500), piece_name: "개", piece_g: null, default_amount_g: null,
+      notes: `식약처 식품영양성분DB 값이에요 (${it.SERVING_SIZE || "100g"} 기준${it.SUB_REF_NAME ? ", 출처: " + it.SUB_REF_NAME : ""}).`,
+      ...extra,
+    };
+  }
+  function nameOnly(name, maker, extra = {}) {
+    return { name, brand: maker || "", kind: "packaged", source: "none", per100g: {}, serving_g: null, package_g: null, piece_g: null,
+      notes: keys.nutri ? "영양성분DB에서 이 제품을 찾지 못했어요. 아래 검색 버튼으로 확인해 보세요." : "영양성분을 보려면 인증키 설정에서 공공데이터포털 키를 넣어 주세요.", ...extra };
+  }
+
+  let matches = [];
+  function showMatches(list, extra) {
+    matches = list;
+    const sel = $("matchSel");
+    $("matchRow").hidden = list.length < 2;
+    sel.replaceChildren(...list.map((it, i) => el("option", { value: i, textContent: `${it.FOOD_NM_KR}${it.MAKER_NM ? " · " + it.MAKER_NM : ""}${it.Z10500 ? " · " + it.Z10500 : ""}` })));
+    sel.onchange = () => setData(fromNutriItem(matches[+sel.value], extra));
+  }
+
+  async function findByBarcode(code, learnSrc) {
+    busyOn(`바코드 ${code}로 제품을 찾는 중…`);
+    try {
+      const p = await lookupBarcode(code);
+      if (!p) { status(`바코드 ${code}에 해당하는 제품이 식약처 DB에 없어요. 사진 찍기나 이름으로 찾기를 써 보세요.`, true); setLinks(code); return; }
+      const extra = { barcode: code, chips: ["바코드로 찾음"] };
+      let items = null;
+      try {
+        if (keys.nutri && p.reportNo) items = await nutriSearch({ ITEM_REPORT_NO: p.reportNo });
+        if (keys.nutri && (!items || !items.length)) items = await nutriSearch({ FOOD_NM_KR: p.name });
+      } catch (e) { status(e.message, true); }
+      if (items && items.length) {
+        const exact = items.findIndex((x) => x.ITEM_REPORT_NO === p.reportNo);
+        const ordered = exact > 0 ? [items[exact], ...items.filter((_, i) => i !== exact)] : items;
+        showMatches(ordered, extra);
+        setData(fromNutriItem(ordered[0], { ...extra, brand: ordered[0].MAKER_NM || p.maker }));
+        status(`찾았어요: ${p.name}`);
+      } else {
+        showMatches([], extra);
+        setData(nameOnly(p.name, p.maker, extra));
+        if (!$("status").classList.contains("err")) status(`찾았어요: ${p.name}`);
+      }
+      // Remember what this product looks like, so next time a photo alone is enough.
+      autoLearn(data, learnSrc);
+    } catch (e) {
+      status(e instanceof TypeError || e?.name === "TimeoutError" ? "조회 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요." : e.message, true);
+    } finally { busyOff(); }
+  }
+
+  async function findByName(q) {
+    q = q.trim(); if (!q) return;
+    $("q").value = q;
+    if (!keys.nutri) { setData(nameOnly(q, "", { chips: ["이름으로 찾음"] })); status("영양성분을 보려면 공공데이터포털 키가 필요해요. 아래 검색 버튼은 바로 쓸 수 있어요."); return; }
+    busyOn(`‘${q}’ 찾는 중…`);
+    try {
+      const items = await nutriSearch({ FOOD_NM_KR: q });
+      if (!items.length) { showMatches([]); setData(nameOnly(q, "", { chips: ["이름으로 찾음"] })); status(`‘${q}’로 찾은 결과가 없어요. 더 짧은 이름으로 해 보세요.`, true); return; }
+      const extra = { chips: ["이름으로 찾음"] };
+      showMatches(items, extra);
+      setData(fromNutriItem(items[0], extra));
+      status(items.length > 1 ? `${items.length}개를 찾았어요. 위 목록에서 맞는 제품을 고르세요.` : "찾았어요.");
+    } catch (e) {
+      status(e instanceof TypeError || e?.name === "TimeoutError" ? "조회 서버에 연결하지 못했어요." : e.message, true);
+    } finally { busyOff(); }
+  }
+  $("searchForm").onsubmit = (e) => { e.preventDefault(); findByName($("q").value); };
+
+  function setLinks(name) {
+    const q = `${name} 영양성분`;
+    $("links").replaceChildren(
+      el("a", { className: "btn sm", href: "https://search.naver.com/search.naver?query=" + encodeURIComponent(q), target: "_blank", rel: "noopener", textContent: "네이버에서 검색" }),
+      el("a", { className: "btn sm", href: "https://www.google.com/search?q=" + encodeURIComponent(q), target: "_blank", rel: "noopener", textContent: "구글에서 검색" }),
+    );
+  }
+
+  // ================= Photo memory (runs on this PC) =================
+  // MobileNet turns a photo into a 1280-number "fingerprint". Saved products keep a few fingerprints;
+  // a new photo is matched to the product whose fingerprints are most similar (cosine similarity).
+  const MATCH_GAP = 0.03, MAX_PHOTOS = 24, BG_ID = "__bg__";
+  let matchMin = (parseInt(ls.get("nutricam.matchMin"), 10) || 72) / 100; // 사용자가 조절하는 "알아보는 기준"
+  let net = null, netState = "loading", memory = [], shownId = "";
+  function loadNet() {
+    if (!window.tf || !window.mobilenet) { netState = "fail"; showKeys(); return Promise.resolve(null); }
+    return mobilenet.load({ version: 2, alpha: 1.0 })
+      .then((m) => { net = m; netState = "ready"; showKeys(); return m; })
+      .catch(() => { netState = "fail"; showKeys(); return null; });
+  }
+  function squareCrop(src, w, h, frac, size) {
+    const c = el("canvas", { width: size, height: size }); const s = Math.min(w, h) * frac;
+    c.getContext("2d").drawImage(src, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size); return c;
+  }
+  function embed(c) {
+    const t = tf.tidy(() => { const e = net.infer(c, true).squeeze(); return e.div(e.norm()); });
+    const v = t.dataSync().slice(); t.dispose(); return v;
+  }
+  // Colour histogram of the centre of the picture: packaging colours tell bags apart even when the desk behind is the same.
+  function colorHist(src, w, h) {
+    const c = squareCrop(src, w, h, 0.6, 64), px = c.getContext("2d").getImageData(0, 0, 64, 64).data;
+    const H = new Float32Array(12 * 3 + 3);
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      const s = mx ? d / mx : 0;
+      if (s < 0.2 || mx < 0.15) { H[36 + Math.min(2, Math.floor(mx * 3))]++; continue; }
+      let hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hue = (hue * 60 + 360) % 360;
+      H[Math.floor(hue / 30) * 3 + Math.min(2, Math.floor((s - 0.2) / 0.8 * 3))]++;
+    }
+    const n = 64 * 64; for (let i = 0; i < H.length; i++) H[i] /= n; return H;
+  }
+  const histSim = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.min(a[i], b[i]); return s; };
+  // Two views per photo: the whole square, and a tighter centre crop (product held close vs. far).
+  const fingerprints = (src, w, h) => ({ embs: [embed(squareCrop(src, w, h, 1, 224)), embed(squareCrop(src, w, h, 0.65, 224))], hist: colorHist(src, w, h) });
+  const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+  function photoScore(ph, q) {
+    let e = -1; for (const a of ph.embs) for (const b of q.embs) { const s = cos(a, b); if (s > e) e = s; }
+    return ph.hist ? 0.6 * e + 0.4 * histSim(ph.hist, q.hist) : e;
+  }
+
+  const idb = {
+    db: null,
+    open() {
+      if (this.db) return Promise.resolve(this.db);
+      return new Promise((res, rej) => {
+        const r = indexedDB.open("nutricam", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("products", { keyPath: "id" });
+        r.onsuccess = () => res(this.db = r.result); r.onerror = () => rej(r.error);
+      });
+    },
+    async run(mode, fn) {
+      const db = await this.open();
+      return new Promise((res, rej) => { const q = fn(db.transaction("products", mode).objectStore("products")); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    },
+    all() { return this.run("readonly", (s) => s.getAll()); },
+    put(p) { return this.run("readwrite", (s) => s.put(p)); },
+    del(id) { return this.run("readwrite", (s) => s.delete(id)); },
+  };
+  // ‘새우깡’을 / ‘꼬북칩 초코’를 : pick the right object particle for the last syllable.
+  const eul = (s) => { const c = String(s).trim().slice(-1).charCodeAt(0); return `‘${s}’` + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 === 0 ? "를" : "을"); };
+  const productKey = (d) => d.barcode ? "bc:" + d.barcode : "nm:" + (d.name || "");
+  function snapshot(d) { const { chips, ...rest } = d; return JSON.parse(JSON.stringify(rest)); }
+
+  function makePhoto(s) {
+    const f = fingerprints(s.src, s.w, s.h);
+    return { thumb: squareCrop(s.src, s.w, s.h, 0.8, 96).toDataURL("image/jpeg", 0.7), embs: f.embs, hist: f.hist };
+  }
+  async function addPhotos(d, sources, quiet) {
+    if (!net) { status(netState === "fail" ? "사진 인식 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침하세요." : "사진 인식 도구를 준비하는 중이에요. 잠시 뒤 다시 눌러 주세요.", true); return 0; }
+    const id = d.id === BG_ID ? BG_ID : productKey(d);
+    let p = memory.find((x) => x.id === id);
+    if (!p) { p = { id, name: d.name, data: d.id === BG_ID ? null : snapshot(d), photos: [] }; memory.push(p); }
+    else if (d.id !== BG_ID) { p.data = snapshot(d); p.name = d.name; }
+    for (const s of sources) p.photos.push(s.embs ? s : makePhoto(s)); // already-made photos pass straight through
+    if (p.photos.length > MAX_PHOTOS) p.photos.splice(0, p.photos.length - MAX_PHOTOS);
+    p.updated = Date.now();
+    try { await idb.put(p); } catch { if (!quiet) status("이 브라우저에 저장하지 못했어요. 시크릿 창이면 일반 창으로 열어 주세요.", true); }
+    renderMemory(); updateTeach();
+    if (!quiet) status(`‘${p.name}’ 사진을 ${sources.length}장 기억했어요. 지금 ${p.photos.length}장이에요.`);
+    return sources.length;
+  }
+
+  // Query side also tries a small centre crop, so a bag held far from the webcam is still found.
+  const queryPrints = (src, w, h) => ({ embs: [1, 0.65, 0.45].map((f) => embed(squareCrop(src, w, h, f, 224))), hist: colorHist(src, w, h) });
+  // Returns the confident match (or null). lastBest keeps the closest product even below the bar, for the live hint.
+  let lastBest = null;
+  function recognize(src, w, h) {
+    lastBest = null;
+    if (!net || !memory.some((p) => p.id !== BG_ID && p.photos.length)) return null;
+    const q = queryPrints(src, w, h);
+    const scored = memory.filter((p) => p.photos.length).map((p) => {
+      let best = -1;
+      for (const ph of p.photos) { const s = photoScore(ph, q); if (s > best) best = s; }
+      return { p, score: best };
+    }).sort((a, b) => b.score - a.score);
+    const top = scored[0];
+    if (!top) return null;
+    if (top.p.id === BG_ID) { lastBest = { bg: true }; return null; }
+    lastBest = top;
+    const next = scored.find((x) => x.p.id !== top.p.id);
+    if (top.score < matchMin || (next && top.score - next.score < MATCH_GAP)) return null;
+    return top;
+  }
+  function showRecognized(r) {
+    showMatches([]);
+    setData({ ...r.p.data, chips: [`사진으로 알아봄 · 비슷한 정도 ${Math.round(r.score * 100)}%`] });
+  }
+
+  async function autoLearn(d, src) {
+    if (!net || d.source === "example") return;
+    const p = memory.find((x) => x.id === productKey(d));
+    if (p && p.photos.length >= 6) return; // already knows this one well
+    const frames = [];
+    if (src) frames.push(src);
+    else {
+      for (let i = 0; i < 3; i++) {
+        if (!stream || shotBlob || !video.videoWidth) break;
+        frames.push({ src: squareCrop(video, video.videoWidth, video.videoHeight, 1, 448), w: 448, h: 448 });
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    if (frames.length && await addPhotos(d, frames, true)) {
+      const n = memory.find((x) => x.id === productKey(d))?.photos.length || 0;
+      status(`찾았어요: ${d.name}. 사진도 ${frames.length}장 기억했어요 (지금 ${n}장). 다음엔 바코드 없이도 알아봐요.`);
+    }
+  }
+
+  function renderMemory() {
+    const items = memory.filter((p) => p.photos.length).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    const real = items.filter((p) => p.id !== BG_ID);
+    $("memTitle").textContent = `기억한 제품 ${real.length}개`;
+    $("memHelp").hidden = real.length > 0;
+    $("memList").replaceChildren(...items.map((p) => {
+      const isBg = p.id === BG_ID;
+      const del = el("button", { type: "button", className: "btn", textContent: "삭제", onclick: async (e) => {
+        e.stopPropagation();
+        memory = memory.filter((x) => x !== p); try { await idb.del(p.id); } catch {} renderMemory(); updateTeach();
+        status(`${eul(isBg ? "빈 배경" : p.name)} 지웠어요.`);
+      } });
+      const edit = el("button", { type: "button", className: "btn", textContent: "수정", onclick: (e) => { e.stopPropagation(); openRegister(p); } });
+      const card = el("div", { className: "mem", title: isBg ? "" : "눌러서 이 제품 보기" },
+        el("img", { src: p.photos[p.photos.length - 1].thumb, alt: "" }),
+        el("div", { className: "t" }, el("div", { textContent: isBg ? "빈 배경 (구분용)" : p.name }),
+          el("small", { textContent: `사진 ${p.photos.length}장${!isBg && p.data && p.data.source !== "none" ? " · 영양성분 있음" : ""}` })),
+        el("div", { className: "acts" }, ...(isBg ? [del] : [edit, del])));
+      if (!isBg) card.onclick = () => { showMatches([]); setData({ ...p.data, chips: ["기억한 제품"] }); status(`${eul(p.name)} 열었어요.`); };
+      return card;
+    }));
+  }
+  function updateTeach() {
+    const show = data && data.source !== "example" && data.name;
+    $("teach").hidden = !show;
+    if (!show) return;
+    const n = memory.find((x) => x.id === productKey(data))?.photos.length || 0;
+    $("teachTitle").textContent = `‘${data.name}’ 사진으로 기억시키기 · 지금 ${n}장`;
+  }
+  $("teachCam").onclick = () => {
+    if (!stream || !video.videoWidth) { status("카메라가 켜져 있어야 해요. 파일 추가나 붙여넣기를 써 주세요.", true); return; }
+    addPhotos(data, [{ src: squareCrop(video, video.videoWidth, video.videoHeight, 1, 448), w: 448, h: 448 }]);
+  };
+  async function teachFiles(files) {
+    const srcs = [];
+    for (const f of files) { if (!f.type.startsWith("image/")) continue; const b = await createImageBitmap(f).catch(() => null); if (b) srcs.push({ src: b, w: b.width, h: b.height }); }
+    if (srcs.length) addPhotos(data, srcs); else status("이미지를 읽지 못했어요. JPG나 PNG로 해 주세요.", true);
+  }
+  $("teachFile").onchange = (e) => { teachFiles([...e.target.files]); e.target.value = ""; };
+  $("teach").addEventListener("paste", (e) => {
+    const fs = [...(e.clipboardData?.files || [])].filter((x) => x.type.startsWith("image/"));
+    e.preventDefault(); e.stopPropagation();
+    if (fs.length) teachFiles(fs); else status("붙여넣은 게 이미지가 아니에요. 검색 결과 이미지에서 오른쪽 클릭 → ‘이미지 복사’를 해 주세요.", true);
+  });
+  const showMatchMin = () => { $("matchMin").value = Math.round(matchMin * 100); $("matchVal").textContent = `${Math.round(matchMin * 100)}%`; };
+  $("matchMin").oninput = (e) => { matchMin = +e.target.value / 100; ls.set("nutricam.matchMin", String(e.target.value)); showMatchMin(); };
+  showMatchMin();
+  $("bgBtn").onclick = () => {
+    if (!stream || !video.videoWidth) { status("카메라가 켜져 있어야 해요.", true); return; }
+    addPhotos({ id: BG_ID, name: "빈 배경" }, [{ src: squareCrop(video, video.videoWidth, video.videoHeight, 1, 448), w: 448, h: 448 }]);
   };
 
-  let data = null, file = null, sample = null, ctl = null;
+  // ================= Register / edit a product by hand =================
+  let regPhotos = [], regEditId = "", regDbItems = [];
+  const NUT_KEYS = ["kcal", "sodium_mg", "carb_g", "sugar_g", "fiber_g", "fat_g", "transfat_g", "satfat_g", "protein_g"];
+  const rStatus = (t, err) => { $("r_status").textContent = t; $("r_status").classList.toggle("err", !!err); };
+  function nutSrc() { return document.querySelector('input[name="r_nsrc"]:checked').value; }
+  function setNutSrc(v) {
+    document.querySelector(`input[name="r_nsrc"][value="${v}"]`).checked = true;
+    $("r_db").hidden = v !== "db"; $("r_manual").hidden = v !== "manual";
+    if (v === "db") $("r_dbMsg").textContent = keys.nutri ? "제품명을 넣고 ‘제품명으로 찾기’를 누르세요." : "공공데이터포털 키가 있어야 해요. 위 ‘인증키 설정’에서 넣어 주세요.";
+  }
+  document.querySelectorAll('input[name="r_nsrc"]').forEach((r) => r.onchange = () => setNutSrc(nutSrc()));
+  function renderRegPhotos() {
+    $("r_count").textContent = regPhotos.length;
+    $("r_thumbs").replaceChildren(...regPhotos.map((ph, i) => el("figure", {},
+      el("img", { src: ph.thumb, alt: `사진 ${i + 1}` }),
+      el("button", { type: "button", textContent: "×", title: "이 사진 빼기", onclick: () => { regPhotos.splice(i, 1); renderRegPhotos(); } }))));
+  }
+  function openRegister(p) {
+    regEditId = p ? p.id : ""; regPhotos = p ? [...p.photos] : []; regDbItems = [];
+    const d = p?.data || {};
+    $("regTitle").textContent = p ? `‘${p.name}’ 수정` : "새 제품 등록";
+    $("r_name").value = p ? p.name : (data && data.source !== "example" && !memory.some((x) => x.id === productKey(data)) ? data.name : "");
+    $("r_brand").value = d.brand || ""; $("r_code").value = d.barcode || "";
+    $("r_dbSel").hidden = true; $("r_dbSel").replaceChildren();
+    for (const k of NUT_KEYS) $("r_" + k).value = "";
+    $("r_basis").value = 100; $("r_serving").value = d.serving_g || ""; $("r_package").value = d.package_g || "";
+    const has = d.per100g && NUT_KEYS.some((k) => typeof d.per100g[k] === "number");
+    if (has) { for (const k of NUT_KEYS) if (typeof d.per100g[k] === "number") $("r_" + k).value = Math.round(d.per100g[k] * 10) / 10; }
+    setNutSrc(has ? "manual" : "none");
+    renderRegPhotos(); rStatus("");
+    $("regForm").hidden = false; $("r_name").focus();
+    $("regForm").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  // "새 제품 직접 등록": open the form and, if the camera is on, start the move-around capture right away.
+  $("newBtn").onclick = () => { openRegister(null); if (stream && net) autoRegister(); };
+  $("r_cancel").onclick = () => { $("regForm").hidden = true; regPhotos = []; };
 
-  const num = (v) => (typeof v === "number" && isFinite(v) && v >= 0 ? v : null);
+  function needNet() {
+    if (net) return true;
+    rStatus(netState === "fail" ? "사진 인식 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침하세요." : "사진 인식 도구를 준비하는 중이에요. 잠시 뒤 다시 눌러 주세요.", true);
+    return false;
+  }
+  $("r_cam").onclick = () => {
+    if (!needNet()) return;
+    if (!stream || !video.videoWidth) { rStatus("카메라가 켜져 있어야 해요. 파일 추가나 붙여넣기를 써 주세요.", true); return; }
+    regPhotos.push(makePhoto({ src: squareCrop(video, video.videoWidth, video.videoHeight, 1, 448), w: 448, h: 448 }));
+    renderRegPhotos(); rStatus(`${regPhotos.length}장째 찍었어요.`);
+  };
+  async function regFiles(files) {
+    if (!needNet()) return;
+    let n = 0;
+    for (const f of files) {
+      if (!f.type.startsWith("image/")) continue;
+      const b = await createImageBitmap(f).catch(() => null);
+      if (b) { regPhotos.push(makePhoto({ src: b, w: b.width, h: b.height })); n++; }
+    }
+    renderRegPhotos();
+    rStatus(n ? `사진 ${n}장을 넣었어요.` : "이미지를 읽지 못했어요. JPG나 PNG로 해 주세요.", !n);
+  }
+  $("r_file").onchange = (e) => { regFiles([...e.target.files]); e.target.value = ""; };
+  $("regPhotos").addEventListener("paste", (e) => {
+    const fs = [...(e.clipboardData?.files || [])].filter((x) => x.type.startsWith("image/"));
+    e.preventDefault(); e.stopPropagation();
+    if (fs.length) regFiles(fs); else rStatus("붙여넣은 게 이미지가 아니에요. 검색 결과 이미지에서 오른쪽 클릭 → ‘이미지 복사’를 해 주세요.", true);
+  });
 
+  $("r_dbFind").onclick = async () => {
+    const q = $("r_name").value.trim();
+    if (!q) { rStatus("제품명을 먼저 넣어 주세요.", true); $("r_name").focus(); return; }
+    if (!keys.nutri) { setNutSrc("db"); return; }
+    $("r_dbMsg").textContent = `‘${q}’ 찾는 중…`;
+    try {
+      regDbItems = await nutriSearch({ FOOD_NM_KR: q });
+      const sel = $("r_dbSel");
+      sel.replaceChildren(...regDbItems.map((it, i) => el("option", { value: i, textContent: `${it.FOOD_NM_KR}${it.MAKER_NM ? " · " + it.MAKER_NM : ""}${it.Z10500 ? " · " + it.Z10500 : ""}` })));
+      sel.hidden = !regDbItems.length;
+      $("r_dbMsg").textContent = regDbItems.length ? `${regDbItems.length}개를 찾았어요. 맞는 제품을 고르세요.` : "찾은 결과가 없어요. 더 짧은 이름으로 해 보거나 직접 입력을 고르세요.";
+    } catch (e) { $("r_dbMsg").textContent = e instanceof TypeError || e?.name === "TimeoutError" ? "조회 서버에 연결하지 못했어요." : e.message; }
+  };
+
+  $("regForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("r_name").value.trim(), brand = $("r_brand").value.trim(), code = $("r_code").value.replace(/\D/g, "");
+    if (!name) { rStatus("제품명을 넣어 주세요.", true); $("r_name").focus(); return; }
+    if (!regPhotos.length) { rStatus("사진을 1장 이상 넣어 주세요. 3장 이상이면 더 잘 알아봐요.", true); return; }
+    const base = { name, brand, barcode: code || undefined, kind: "packaged", piece_name: "개", piece_g: null, default_amount_g: null };
+    let d;
+    const src = nutSrc();
+    if (src === "db") {
+      const it = regDbItems[+$("r_dbSel").value];
+      if (!it) { rStatus("식약처 DB에서 제품을 먼저 찾아 골라 주세요. 아니면 ‘나중에’를 고르세요.", true); return; }
+      d = { ...fromNutriItem(it), ...base, brand: brand || it.MAKER_NM || "" };
+    } else if (src === "manual") {
+      const basis = parseFloat($("r_basis").value);
+      if (!(basis > 0)) { rStatus("표 기준량(g)을 넣어 주세요. 표에 ‘100g당’이면 100이에요.", true); return; }
+      const per100g = {};
+      for (const k of NUT_KEYS) { const v = parseFloat($("r_" + k).value); per100g[k] = isFinite(v) && v >= 0 ? v * 100 / basis : null; }
+      if (per100g.kcal == null) { rStatus("열량(kcal)은 꼭 넣어 주세요.", true); return; }
+      d = { ...base, source: "manual", per100g, serving_g: parseFloat($("r_serving").value) || null, package_g: parseFloat($("r_package").value) || null,
+        notes: `포장지를 보고 직접 넣은 값이에요 (${basis}g 기준으로 입력).` };
+    } else {
+      const old = regEditId && memory.find((x) => x.id === regEditId)?.data;
+      d = old && old.source !== "manual" && old.source !== "none" && old.name === name
+        ? { ...old, ...base, brand: brand || old.brand }
+        : { ...base, source: "none", per100g: {}, serving_g: null, package_g: null, notes: "영양성분은 아직 없어요. ‘수정’에서 넣을 수 있어요." };
+    }
+    const id = productKey(d);
+    if (regEditId && regEditId !== id) { memory = memory.filter((x) => x.id !== regEditId); try { await idb.del(regEditId); } catch {} }
+    const existing = memory.find((x) => x.id === id);
+    const photos = regEditId === id || !existing ? regPhotos : [...existing.photos, ...regPhotos];
+    const p = { id, name, data: snapshot(d), photos: photos.slice(-MAX_PHOTOS), updated: Date.now() };
+    memory = memory.filter((x) => x.id !== id); memory.push(p);
+    try { await idb.put(p); } catch { rStatus("이 브라우저에 저장하지 못했어요. 시크릿 창이면 일반 창으로 열어 주세요.", true); return; }
+    $("regForm").hidden = true; regPhotos = [];
+    renderMemory(); showMatches([]); setData({ ...p.data, chips: ["직접 등록"] });
+    if (stream && shotBlob) { showLive(); updateButtons(); } // keep live recognition running
+    status(`${eul(name)} 사진 ${p.photos.length}장으로 등록했어요.${p.photos.length < 3 ? " 3장 이상이면 더 잘 알아봐요." : ""}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // ================= Move products between devices (PC ⇄ phone) =================
+  const r4 = (a) => Array.from(a, (x) => Math.round(x * 1e4) / 1e4);
+  $("exportBtn").onclick = () => {
+    const products = memory.filter((p) => p.photos.length).map((p) => ({
+      id: p.id, name: p.name, data: p.data, updated: p.updated,
+      photos: p.photos.map((ph) => ({ thumb: ph.thumb, embs: ph.embs.map(r4), hist: ph.hist ? r4(ph.hist) : null })),
+    }));
+    if (!products.length) { status("내보낼 제품이 없어요. 먼저 제품을 등록해 주세요.", true); return; }
+    const file = { app: "nutricam", v: 1, exported: new Date().toISOString(), products };
+    if ($("exportKeys").checked) file.keys = { food: keys.food, nutri: keys.nutri, claude: keys.claude };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
+    const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    const a = el("a", { href: url, download: `한입영양계산_제품_${stamp}.json` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    status(`제품 ${products.filter((p) => p.id !== BG_ID).length}개를 파일로 내보냈어요.${file.keys ? " 인증키가 들어 있으니 다른 사람에게 보내지 마세요." : ""}`);
+  };
+  $("importFile").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch { status("파일을 읽지 못했어요. 이 앱에서 내보낸 .json 파일인지 확인해 주세요.", true); return; }
+    if (j?.app !== "nutricam" || !Array.isArray(j.products)) { status("이 앱에서 내보낸 파일이 아니에요.", true); return; }
+    let added = 0, merged = 0;
+    for (const q of j.products) {
+      if (!q?.id || !Array.isArray(q.photos)) continue;
+      const photos = q.photos.filter((ph) => Array.isArray(ph?.embs) && typeof ph.thumb === "string" && /^data:image\//.test(ph.thumb))
+        .map((ph) => ({ thumb: ph.thumb, embs: ph.embs.map((x) => Float32Array.from(x)), hist: ph.hist ? Float32Array.from(ph.hist) : undefined }));
+      if (!photos.length) continue;
+      let p = memory.find((x) => x.id === q.id);
+      if (p) { const have = new Set(p.photos.map((ph) => ph.thumb)); p.photos.push(...photos.filter((ph) => !have.has(ph.thumb))); p.photos = p.photos.slice(-MAX_PHOTOS); merged++; }
+      else { p = { id: String(q.id), name: String(q.name || ""), data: q.data && typeof q.data === "object" ? q.data : null, photos: photos.slice(-MAX_PHOTOS), updated: q.updated || Date.now() }; memory.push(p); added++; }
+      try { await idb.put(p); } catch {}
+    }
+    let keyMsg = "";
+    if (j.keys && typeof j.keys === "object") {
+      for (const k of ["food", "nutri", "claude"]) if (typeof j.keys[k] === "string" && j.keys[k]) { keys[k] = j.keys[k]; ls.set(KEYS[k], j.keys[k]); }
+      showKeys(); keyMsg = " 인증키도 넣었어요.";
+    }
+    renderMemory(); updateTeach();
+    status(`가져왔어요: 새 제품 ${added}개, 사진을 합친 제품 ${merged}개.${keyMsg}`);
+  };
+
+  // ================= Guided capture (move the product around, photos are taken by themselves) =================
+  // A frame is kept when it is sharp and looks different enough from every frame already kept.
+  const G_TARGET = 12, CIRC = 326.73;
+  const G_STEPS = [ // [photos so far, prompt]
+    [0, "제품 앞면을 원 안에 정면으로 보여 주세요"], [2, "천천히 왼쪽으로 돌려 주세요"], [4, "이번엔 오른쪽으로 돌려 주세요"],
+    [6, "조금 가까이 가져와 주세요"], [8, "조금 멀리 해 주세요"], [10, "위아래로 살짝 기울여 주세요"],
+  ];
+  let guided = null;
+  const sharpC = el("canvas", { width: 96, height: 96 });
+  function sharpness(src, w, h) {
+    const g = sharpC.getContext("2d", { willReadFrequently: true }), s = Math.min(w, h) * 0.8;
+    g.drawImage(src, (w - s) / 2, (h - s) / 2, s, s, 0, 0, 96, 96);
+    const d = g.getImageData(0, 0, 96, 96).data, gr = new Float32Array(96 * 96);
+    for (let i = 0; i < gr.length; i++) gr[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    let a = 0, b = 0, n = 0;
+    for (let y = 1; y < 95; y++) for (let x = 1; x < 95; x++) {
+      const i = y * 96 + x, l = 4 * gr[i] - gr[i - 1] - gr[i + 1] - gr[i - 96] - gr[i + 96]; a += l; b += l * l; n++;
+    }
+    return b / n - (a / n) ** 2;
+  }
+  function guideUI(n, msg) {
+    $("gCount").textContent = `${n} / ${G_TARGET}`;
+    $("gMsg").textContent = msg;
+    $("ringBar").style.strokeDashoffset = CIRC * (1 - Math.min(1, n / G_TARGET));
+  }
+  function flash() { const f = $("flash"); f.classList.remove("on"); void f.offsetWidth; f.classList.add("on"); }
+
+  // onPhoto(photo) is called for each kept frame; resolves with the number kept.
+  function guidedCapture(onPhoto) {
+    return new Promise((resolve) => {
+      if (!net) { resolve(-1); return; }
+      if (!stream || !video.videoWidth) { resolve(-2); return; }
+      clearTimeout(resumeTimer);
+      if (shotBlob) showLive();
+      const kept = [], bg = memory.find((p) => p.id === BG_ID)?.photos || [];
+      const start = performance.now();
+      let peak = 0, lastKeep = 0, novelBar = 0.9;
+      $("guide").hidden = false; $("scanTag").hidden = true; updateButtons();
+      $("stage").scrollIntoView({ behavior: "smooth", block: "center" });
+      guideUI(0, "준비하세요… 제품을 원 안에 들어 주세요");
+      const finish = () => {
+        clearInterval(guided.timer); guided = null;
+        $("guide").hidden = true; $("scanTag").hidden = !stream || !zx; updateButtons();
+        resolve(kept.length);
+      };
+      guided = { finish, timer: setInterval(() => {
+        if (!video.videoWidth || document.hidden) return;
+        const now = performance.now();
+        if (now - start < 1500) return; // a moment to get ready
+        const w = video.videoWidth, h = video.videoHeight;
+        const sh = sharpness(video, w, h); peak = Math.max(peak * 0.98, sh);
+        const prompt = [...G_STEPS].reverse().find(([k]) => kept.length >= k)[1];
+        if (sh < peak * 0.45) { guideUI(kept.length, "흔들렸어요. 조금 천천히 움직여 주세요"); return; }
+        const sq = squareCrop(video, w, h, 1, 448);
+        const e = embed(squareCrop(sq, 448, 448, 1, 224));
+        if (bg.some((ph) => cos(ph.embs[0], e) > 0.9)) { guideUI(kept.length, "제품이 안 보여요. 원 안에 들어 주세요"); return; }
+        const sim = kept.reduce((m, ph) => Math.max(m, cos(ph.embs[0], e)), -1);
+        // If nothing new is kept for a while, accept slightly smaller changes.
+        if (now - lastKeep > 3000) novelBar = Math.min(0.96, novelBar + 0.002);
+        if (kept.length && (sim > novelBar || now - lastKeep < 350)) {
+          guideUI(kept.length, now - lastKeep > 4000 ? "조금 더 크게 움직여 주세요" : prompt); return;
+        }
+        const ph = makePhoto({ src: sq, w: 448, h: 448 });
+        kept.push(ph); lastKeep = now; flash(); onPhoto(ph);
+        if (kept.length >= G_TARGET) { guideUI(kept.length, "완료!"); setTimeout(finish, 500); clearInterval(guided.timer); return; }
+        guideUI(kept.length, [...G_STEPS].reverse().find(([k]) => kept.length >= k)[1]);
+      }, 220) };
+      updateButtons(); // "찍기" is off while guided capture runs
+    });
+  }
+  $("gStop").onclick = () => guided?.finish();
+  const guideFail = (n) => n === -1 ? (netState === "fail" ? "사진 인식 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침하세요." : "사진 인식 도구를 준비하는 중이에요. 잠시 뒤 다시 눌러 주세요.")
+    : "카메라가 켜져 있어야 해요. 사진 파일 추가나 붙여넣기를 써 주세요.";
+
+  async function autoRegister() {
+    if (guided) return;
+    rStatus("");
+    const n = await guidedCapture((ph) => { regPhotos.push(ph); renderRegPhotos(); });
+    if (n < 0) { rStatus(guideFail(n), true); return; }
+    $("regForm").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!$("r_name").value.trim()) $("r_name").focus();
+    rStatus(n ? `사진 ${n}장을 자동으로 찍었어요. 제품명을 확인하고 저장을 누르세요.` : "찍힌 사진이 없어요. 제품을 원 안에서 천천히 움직여 주세요.", !n);
+  }
+  $("r_auto").onclick = autoRegister;
+  $("teachAuto").onclick = async () => {
+    if (guided || !data) return;
+    const target = data, made = [];
+    const n = await guidedCapture((ph) => made.push(ph));
+    if (n < 0) { status(guideFail(n), true); return; }
+    if (n) await addPhotos(target, made);
+    else status("찍힌 사진이 없어요. 제품을 원 안에서 천천히 움직여 주세요.", true);
+  };
+
+  // ================= Camera & barcode =================
+  let stream = null, shotBlob = null, busy = false, ctl = null, lastCode = "", scanTimer = null;
+  const video = $("video");
+  let zx = null;
+  if (window.ZXing) {
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    zx = new ZXing.MultiFormatReader(); zx.setHints(hints);
+  }
+  function decodeCanvas(c) {
+    if (!zx) return null;
+    try { const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c))); return zx.decode(bmp).getText(); }
+    catch { return null; } finally { try { zx.reset(); } catch {} }
+  }
+  const scanCanvas = document.createElement("canvas");
+  function frameCanvas(src, w, h, maxW) {
+    const s = Math.min(1, maxW / w);
+    scanCanvas.width = Math.round(w * s); scanCanvas.height = Math.round(h * s);
+    scanCanvas.getContext("2d", { willReadFrequently: true }).drawImage(src, 0, 0, scanCanvas.width, scanCanvas.height);
+    return scanCanvas;
+  }
+  let tick = 0, seenId = "", seenCount = 0;
+  function scanLoop() {
+    clearInterval(scanTimer);
+    scanTimer = setInterval(() => {
+      if (!stream || shotBlob || busy || guided || !video.videoWidth || document.hidden) return;
+      const code = decodeCanvas(frameCanvas(video, video.videoWidth, video.videoHeight, 1280));
+      const tag = $("scanTag");
+      if (code && /^\d{8,14}$/.test(code)) {
+        tag.textContent = `바코드 ${code}`; tag.classList.add("hit");
+        if (code !== lastCode) { lastCode = code; findByBarcode(code); }
+        return;
+      }
+      // No barcode: every other tick (~0.9 s), match the picture against remembered products.
+      if (++tick % 2 === 0 && net) {
+        const r = recognize(video, video.videoWidth, video.videoHeight);
+        const id = r ? r.p.id : "";
+        seenCount = id && id === seenId ? seenCount + 1 : 1; seenId = id;
+        if (r) {
+          tag.textContent = `알아봄: ${r.p.name} ${Math.round(r.score * 100)}%`; tag.classList.add("hit");
+          // A clear match shows at once; a borderline one must hold for two looks in a row.
+          if (id !== shownId && (seenCount >= 2 || r.score >= matchMin + 0.08)) { showRecognized(r); status(`사진으로 알아봤어요: ${r.p.name}`); }
+          return;
+        }
+        tag.classList.remove("hit");
+        tag.textContent = lastBest && !lastBest.bg
+          ? `가장 비슷한 제품: ${lastBest.p.name} ${Math.round(lastBest.score * 100)}% (기준 ${Math.round(matchMin * 100)}%)`
+          : memory.some((p) => p.id !== BG_ID) ? "바코드나 등록한 제품을 화면 가운데에 비춰 주세요" : "바코드를 화면 가운데에 비춰 주세요";
+      }
+    }, 450);
+  }
+
+  async function startCamera(deviceId) {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    try {
+      // On phones prefer the rear camera; a camera picked from the list wins.
+      const v = { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }) };
+      stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      showLive(); await listCameras(); scanLoop();
+    } catch (e) {
+      stream = null;
+      const why = e?.name === "NotAllowedError" ? "카메라 권한이 거부됐어요. 주소창 왼쪽 아이콘에서 카메라를 허용으로 바꾼 뒤 새로고침하세요."
+        : e?.name === "NotFoundError" ? "연결된 카메라를 찾지 못했어요. 웹캠 연결을 확인하세요."
+        : e?.name === "NotReadableError" ? "다른 프로그램(줌, 카메라 앱 등)이 카메라를 쓰고 있어요. 그 프로그램을 닫고 새로고침하세요."
+        : "카메라를 켜지 못했어요. 사진 파일 올리기를 써 주세요.";
+      $("stageMsg").replaceChildren(el("strong", { textContent: "카메라를 쓸 수 없어요" }), el("span", { textContent: why }));
+      $("stageMsg").hidden = false; video.hidden = true;
+    }
+    updateButtons();
+  }
+  async function listCameras() {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const sel = $("camSel"); const cur = stream?.getVideoTracks()[0]?.getSettings().deviceId;
+    sel.replaceChildren(...devs.map((d, i) => el("option", { value: d.deviceId, textContent: d.label || `카메라 ${i + 1}` })));
+    if (cur) sel.value = cur; sel.hidden = devs.length < 2;
+  }
+  $("camSel").onchange = (e) => startCamera(e.target.value);
+
+  function showLive() {
+    shotBlob = null; lastCode = "";
+    $("shot").hidden = true; video.hidden = !stream; $("stageMsg").hidden = !!stream;
+    $("stageTag").hidden = !stream; $("stageTag").textContent = "실시간";
+    $("scanTag").hidden = !stream || !zx;
+    $("retake").hidden = true;
+  }
+  function showShot(blob) {
+    shotBlob = blob;
+    const img = $("shot"); if (img.src) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(blob);
+    img.hidden = false; video.hidden = true; $("stageMsg").hidden = true; $("scanTag").hidden = true;
+    $("stageTag").hidden = false; $("stageTag").textContent = "찍은 사진";
+    $("retake").hidden = !stream;
+  }
+  async function toJpeg(source, w, h) {
+    const s = Math.min(1, Math.sqrt(1200000 / (w * h)));
+    const c = el("canvas", { width: Math.round(w * s), height: Math.round(h * s) });
+    c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+    return { canvas: c, blob: await new Promise((res) => c.toBlob(res, "image/jpeg", 0.88)) };
+  }
+  $("retake").onclick = () => { showLive(); $("ocrBox").hidden = true; status(""); updateButtons(); };
+
+  // Snap: barcode first; else Claude (if key) or OCR + search buttons.
+  // After a snapshot is handled, go back to the live camera so recognition keeps running by itself.
+  let resumeTimer = null;
+  function resumeLiveSoon(ms = 2500) {
+    clearTimeout(resumeTimer);
+    if (!stream) return;
+    resumeTimer = setTimeout(() => { if (!busy && shotBlob) { showLive(); updateButtons(); } }, ms);
+  }
+  async function handleImage(srcEl, w, h) {
+    clearTimeout(resumeTimer);
+    try { await processImage(srcEl, w, h); } finally { resumeLiveSoon(); }
+  }
+  async function processImage(srcEl, w, h) {
+    const { canvas, blob } = await toJpeg(srcEl, w, h);
+    showShot(blob);
+    const big = frameCanvas(srcEl, w, h, 1600);
+    const code = decodeCanvas(big);
+    const learnSrc = { src: squareCrop(srcEl, w, h, 1, 448), w: 448, h: 448 };
+    if (code && /^\d{8,14}$/.test(code)) { await findByBarcode(code, learnSrc); return; }
+    const r = recognize(canvas, canvas.width, canvas.height);
+    if (r) { showRecognized(r); status(`사진으로 알아봤어요: ${r.p.name}. 틀렸으면 아래에서 제품명으로 찾아 주세요.`); return; }
+    if (keys.claude) { await runClaude(blob); return; }
+    await runOcr(canvas);
+  }
+  $("snap").onclick = async () => {
+    if (busy) return;
+    if (shotBlob) return; // already showing a shot
+    if (!stream || !video.videoWidth) return;
+    await handleImage(video, video.videoWidth, video.videoHeight);
+  };
+  async function takeFile(f) {
+    if (!f || !f.type.startsWith("image/")) { status("이미지 파일만 올릴 수 있어요.", true); return; }
+    const bmp = await createImageBitmap(f).catch(() => null);
+    if (!bmp) { status("이 사진을 열 수 없어요. JPG나 PNG로 올려 주세요.", true); return; }
+    await handleImage(bmp, bmp.width, bmp.height);
+  }
+  $("file").onchange = (e) => { takeFile(e.target.files[0]); e.target.value = ""; };
+  const stage = $("stage");
+  stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("over"); });
+  stage.addEventListener("dragleave", () => stage.classList.remove("over"));
+  stage.addEventListener("drop", (e) => { e.preventDefault(); stage.classList.remove("over"); takeFile(e.dataTransfer.files[0]); });
+  document.addEventListener("paste", (e) => {
+    if ($("teach").contains(e.target) || $("regForm").contains(e.target)) return; // handled by those boxes
+    const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) takeFile(f);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !["INPUT", "SELECT", "TEXTAREA", "BUTTON", "SUMMARY", "A"].includes(document.activeElement.tagName) && !$("snap").disabled) { e.preventDefault(); $("snap").click(); }
+  });
+
+  // ================= OCR (no key needed) =================
+  let ocrWorker = null;
+  async function runOcr(canvas) {
+    if (!window.Tesseract) { status("바코드가 보이지 않아요. 바코드를 비추거나 제품명으로 직접 찾아 주세요.", true); return; }
+    busyOn("바코드가 없어서 봉지 글자를 읽는 중… (처음엔 30초쯤 걸려요)");
+    try {
+      if (!ocrWorker) ocrWorker = await Tesseract.createWorker("kor+eng");
+      const { data } = await ocrWorker.recognize(canvas);
+      const seen = new Set();
+      const words = (data.lines || [])
+        .filter((l) => l.confidence > 45)
+        .map((l) => l.text.replace(/[^0-9A-Za-z가-힣 ]/g, " ").replace(/\s+/g, " ").trim())
+        .filter((t) => /[가-힣]{2,}|[A-Za-z]{3,}/.test(t) && t.length <= 24 && !seen.has(t) && seen.add(t))
+        .slice(0, 8);
+      const box = $("ocrChips");
+      box.replaceChildren(...words.map((w) => el("button", { type: "button", className: "btn sm", textContent: w, onclick: () => findByName(w) })));
+      $("ocrBox").hidden = !words.length;
+      if (words.length) { setLinks(words[0]); status("봉지에서 글자를 읽었어요. 제품명에 해당하는 글자를 눌러 주세요."); }
+      else status("글자를 읽지 못했어요. 바코드를 비추거나 제품명으로 직접 찾아 주세요.", true);
+    } catch { status("글자 읽기에 실패했어요. 제품명으로 직접 찾아 주세요.", true); }
+    finally { busyOff(); }
+  }
+
+  // ================= Claude (optional) =================
+  const N = { anyOf: [{ type: "number" }, { type: "null" }] };
+  const SCHEMA = {
+    type: "object", additionalProperties: false,
+    required: ["is_food", "name", "brand", "kind", "source", "confidence", "per100g", "serving_g", "package_g", "piece_name", "piece_g", "default_amount_g", "notes"],
+    properties: {
+      is_food: { type: "boolean" }, name: { type: "string" }, brand: { type: "string" },
+      kind: { type: "string", enum: ["packaged", "dish", "produce"] }, source: { type: "string", enum: ["label", "estimate"] },
+      confidence: { type: "string", enum: ["high", "medium", "low"] },
+      per100g: { type: "object", additionalProperties: false,
+        required: ["kcal", "carb_g", "sugar_g", "fiber_g", "fat_g", "transfat_g", "satfat_g", "protein_g", "sodium_mg"],
+        properties: { kcal: N, carb_g: N, sugar_g: N, fiber_g: N, fat_g: N, transfat_g: N, satfat_g: N, protein_g: N, sodium_mg: N } },
+      serving_g: N, package_g: N, piece_name: { type: "string" }, piece_g: N, default_amount_g: N, notes: { type: "string" },
+    },
+  };
+  const PROMPT = `사진 속 음식 또는 포장식품을 알아보고 영양정보를 정해진 JSON 형식으로 답하세요.
+- 포장지의 영양성분표가 읽히면 그 숫자를 쓰고 source는 "label". 표의 기준이 무엇이든 반드시 100g당 값으로 환산해 per100g에 넣으세요.
+- 표가 안 보이면 제품명이나 음식 종류로 일반적인 값을 추정하고 source는 "estimate". 음료는 1ml = 1g.
+- 모르는 값은 null. serving_g: 1회 제공량(g). package_g: 포장 총 내용량 또는 요리라면 사진 속 전체 양(g). piece_g: 낱개 하나 무게(g), piece_name: 세는 말.
+- default_amount_g: 사진 속 실제 양 추정(g). name은 한국어 제품명, brand는 제조사(모르면 빈 문자열). notes는 추정 근거를 한국어 한두 문장으로.
+- 음식이 없으면 is_food false, notes에 무엇이 보이는지.`;
+  async function blobToBase64(b) { const u = new Uint8Array(await b.arrayBuffer()); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+  async function runClaude(blob) {
+    busyOn("바코드가 없어서 Claude가 사진을 보고 있어요… 보통 10~40초 걸려요.");
+    ctl = new AbortController(); $("stop").hidden = false;
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", signal: ctl.signal,
+        headers: { "content-type": "application/json", "x-api-key": keys.claude, "anthropic-version": "2023-06-01",
+          "anthropic-beta": "server-side-fallback-2026-07-01", "anthropic-dangerous-direct-browser-access": "true" },
+        body: JSON.stringify({
+          model: "claude-opus-5-5", max_tokens: 16000, fallbacks: "default",
+          output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
+          messages: [{ role: "user", content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: await blobToBase64(blob) } },
+            { type: "text", text: PROMPT } ] }],
+        }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok) {
+        const m = j?.error?.message || "";
+        throw new Error(res.status === 401 ? "Claude API 키가 맞지 않아요." : res.status === 429 ? "Claude 요청이 많거나 한도에 닿았어요. 잠시 뒤 다시 시도하세요."
+          : res.status >= 500 ? "Claude 서버가 바빠요. 잠시 뒤 다시 시도하세요." : /credit|balance/i.test(m) ? "Claude API 크레딧이 부족해요." : `Claude 요청 오류 (${res.status}): ${m}`);
+      }
+      if (j.stop_reason === "refusal") throw new Error("이 사진은 분석할 수 없다는 답이 왔어요.");
+      const d = JSON.parse((j.content || []).filter((b) => b.type === "text").map((b) => b.text).join(""));
+      if (d.is_food === false) { status(`음식을 찾지 못했어요. ${d.notes || ""}`, true); return; }
+      showMatches([]);
+      setData({ ...d, chips: ["Claude 사진 분석"] });
+      status("분석이 끝났어요. 먹은 양을 정해 보세요.");
+    } catch (e) {
+      if (e?.name === "AbortError") status("멈췄어요.");
+      else if (e instanceof SyntaxError) status("Claude 결과를 읽지 못했어요. 다시 찍어 주세요.", true);
+      else if (e instanceof TypeError) status("인터넷 연결을 확인해 주세요.", true);
+      else status(e.message, true);
+    } finally { busyOff(); }
+  }
+  $("stop").onclick = () => ctl?.abort();
+
+  function status(t, err) { $("status").textContent = t; $("status").classList.toggle("err", !!err); }
+  function busyOn(msg) { busy = true; status(msg); $("resultPane").classList.add("busy"); updateButtons(); }
+  function busyOff() { busy = false; $("resultPane").classList.remove("busy"); $("stop").hidden = true; updateButtons(); }
+  function updateButtons() { $("snap").disabled = busy || !!guided || !stream || !!shotBlob; }
+
+  // ================= Result & portion math =================
+  const DV = { carb_g: 324, sugar_g: 100, fiber_g: 25, fat_g: 54, satfat_g: 15, protein_g: 55, sodium_mg: 2000 }; // 식약처 1일 영양성분 기준치
+  const ROWS = [
+    ["sodium_mg", "나트륨", "mg", false], ["carb_g", "탄수화물", "g", false], ["sugar_g", "당류", "g", true], ["fiber_g", "식이섬유", "g", true],
+    ["fat_g", "지방", "g", false], ["transfat_g", "트랜스지방", "g", true], ["satfat_g", "포화지방", "g", true], ["protein_g", "단백질", "g", false],
+  ];
+  const EXAMPLE = {
+    name: "감자칩 (예시)", brand: "바코드를 비추면 실제 제품으로 바뀌어요", kind: "packaged", source: "example", chips: ["예시"],
+    per100g: { kcal: 545, carb_g: 53, sugar_g: 1.5, fiber_g: 4, fat_g: 34, transfat_g: 0, satfat_g: 11, protein_g: 6.5, sodium_mg: 520 },
+    serving_g: 30, package_g: 60, piece_name: "조각", piece_g: 2, default_amount_g: 30, notes: "예시 데이터예요. 실제 제품 값이 아니에요.",
+  };
+  let data = null;
+  const num = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : null);
+  function fmt(v, unit) {
+    if (v == null) return "—";
+    if (unit === "mg" || v >= 100) return Math.round(v).toLocaleString("ko-KR");
+    return (Math.round(v * 10) / 10).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+  }
   function units(d) {
     const u = [];
     if (num(d.serving_g)) u.push({ id: "serving", label: `1회 제공량 (${fmt(d.serving_g)}g)`, g: d.serving_g, quick: [0.5, 1, 2] });
@@ -195,176 +1240,70 @@
     u.push({ id: "g", label: "g (그램)", g: 1, quick: [50, 100, 200] });
     return u;
   }
-
-  function fmt(v, unit) {
-    if (v == null) return "—";
-    if (unit === "mg" || v >= 100) return Math.round(v).toLocaleString("ko-KR");
-    if (v >= 10) return (Math.round(v * 10) / 10).toLocaleString("ko-KR");
-    return (Math.round(v * 10) / 10).toLocaleString("ko-KR", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-  }
-
+  const currentUnit = () => units(data).find((x) => x.id === $("unit").value) || units(data).at(-1);
   function setData(d) {
+    d.per100g = d.per100g && typeof d.per100g === "object" ? d.per100g : {};
     data = d;
+    shownId = d.source === "example" ? "" : productKey(d);
     const u = units(d);
-    const sel = $("unit");
-    sel.replaceChildren(...u.map((x) => { const o = document.createElement("option"); o.value = x.id; o.textContent = x.label; return o; }));
-    if (u[0].id !== "g") { sel.value = u[0].id; $("qty").value = 1; }
-    else { sel.value = "g"; $("qty").value = num(d.default_amount_g) || 100; }
-
+    $("unit").replaceChildren(...u.map((x) => el("option", { value: x.id, textContent: x.label })));
+    $("unit").value = u[0].id;
+    $("qty").value = u[0].id === "g" ? (num(d.default_amount_g) || 100) : 1;
     $("name").textContent = d.name || "이름을 알 수 없음";
-    $("brand").textContent = d.brand || "";
-    const chips = $("chips");
-    chips.replaceChildren();
-    const addChip = (t, warn) => { const s = document.createElement("span"); s.className = "chip" + (warn ? " warn" : ""); s.textContent = t; chips.append(s); };
-    addChip({ packaged: "포장식품", dish: "요리", produce: "과일·채소" }[d.kind] || "음식");
-    addChip(d.source === "label" ? "영양성분표를 읽음" : "AI 추정값", d.source !== "label");
-    if (d.confidence) addChip({ high: "확신 높음", medium: "확신 보통", low: "확신 낮음" }[d.confidence] || "", d.confidence === "low");
+    $("brand").textContent = [d.brand, d.barcode ? `바코드 ${d.barcode}` : ""].filter(Boolean).join(" · ");
+    const chips = $("chips"); chips.replaceChildren();
+    const chip = (t, warn) => chips.append(el("span", { className: "chip" + (warn ? " warn" : ""), textContent: t }));
+    (d.chips || []).forEach((c) => chip(c, c === "예시"));
+    if (d.source === "db") chip("영양성분: 식약처 DB");
+    else if (d.source === "manual") chip("영양성분: 직접 입력");
+    else if (d.source === "label") chip("영양성분표를 읽음");
+    else if (d.source === "estimate") chip("AI 추정값", true);
+    else if (d.source === "none") chip("영양성분 없음", true);
+    if (d.confidence) chip({ high: "확신 높음", medium: "확신 보통", low: "확신 낮음" }[d.confidence], d.confidence === "low");
     $("notes").textContent = d.notes || "";
-    renderQuick();
-    render();
+    if (d.source !== "example") setLinks(d.name); else $("links").replaceChildren();
+    renderQuick(); render(); updateTeach();
   }
-
-  function currentUnit() { return units(data).find((x) => x.id === $("unit").value) || { g: 1, quick: [] }; }
-
   function renderQuick() {
     const u = currentUnit();
-    $("quick").replaceChildren(...u.quick.map((q) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "btn";
-      b.textContent = u.id === "g" ? `${q}g` : `× ${q.toLocaleString("ko-KR")}`;
-      b.onclick = () => { $("qty").value = q; render(); };
-      return b;
-    }));
+    $("quick").replaceChildren(...u.quick.map((q) => el("button", { type: "button", className: "btn sm", textContent: u.id === "g" ? `${q}g` : `× ${q}`,
+      onclick: () => { $("qty").value = q; render(); } })));
   }
-
   function render() {
-    if (!data) return;
     const u = currentUnit();
-    const qty = Math.max(0, parseFloat($("qty").value) || 0);
-    const grams = qty * u.g;
-    const f = grams / 100;
-    const p = data.per100g || {};
+    const grams = Math.max(0, parseFloat($("qty").value) || 0) * u.g;
+    const f = grams / 100, p = data.per100g;
     $("grams").textContent = u.id === "g" ? "" : `= ${fmt(grams)}g`;
-    const kc = num(p.kcal);
-    $("kcal").textContent = kc == null ? "— kcal" : `${fmt(kc * f, "mg")} kcal`;
+    $("kcal").textContent = typeof p.kcal === "number" ? `${fmt(p.kcal * f, "mg")} kcal` : "— kcal";
     $("basis").textContent = `총 ${fmt(grams)}g 기준`;
     $("rows").replaceChildren(...ROWS.map(([key, label, unit, sub]) => {
-      const tr = document.createElement("tr");
-      if (sub) tr.className = "sub";
-      const base = num(p[key]);
+      const base = typeof p[key] === "number" && p[key] >= 0 ? p[key] : null;
       const val = base == null ? null : base * f;
-      const th = document.createElement("th"); th.scope = "row"; th.textContent = label;
-      const td = document.createElement("td"); td.className = "v"; td.textContent = val == null ? "—" : `${fmt(val, unit)}${unit}`;
-      const pc = document.createElement("td"); pc.className = "v";
+      const pc = el("td", { className: "v" });
       if (val != null && DV[key]) {
         const pct = (val / DV[key]) * 100;
-        pc.textContent = `${Math.round(pct)}%`;
-        const bar = document.createElement("span"); bar.className = "bar";
-        const i = document.createElement("i"); i.style.width = Math.min(100, pct) + "%"; if (pct >= 30) i.className = "hi";
-        bar.append(i); pc.append(bar);
-      } else pc.textContent = "";
-      tr.append(th, td, pc);
-      return tr;
+        const i = el("i"); i.style.width = Math.min(100, pct) + "%"; if (pct >= 30) i.className = "hi";
+        pc.append(`${Math.round(pct)}%`, el("span", { className: "bar" }, i));
+      }
+      return el("tr", { className: sub ? "sub" : "" }, el("th", { scope: "row", textContent: label }),
+        el("td", { className: "v", textContent: val == null ? "—" : `${fmt(val, unit)}${unit}` }), pc);
     }));
   }
-
-  // Photo input
-  function takeFile(f) {
-    if (!f || !f.type.startsWith("image/")) { status("이미지 파일만 올릴 수 있어요.", true); return; }
-    file = f;
-    const img = $("preview");
-    if (img.src) URL.revokeObjectURL(img.src);
-    img.src = URL.createObjectURL(f);
-    img.hidden = false; $("dropHint").hidden = true;
-    status(sample ? "사진이 준비됐어요. 분석하기를 누르세요." : "");
-    updateButtons();
-  }
-  $("photo").addEventListener("change", (e) => takeFile(e.target.files[0]));
-  const drop = $("drop");
-  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); takeFile(e.dataTransfer.files[0]); });
-  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("photo").click(); } });
-  document.addEventListener("paste", (e) => {
-    const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
-    if (f) takeFile(f);
-  });
-
   $("qty").addEventListener("input", render);
-  $("unit").addEventListener("change", () => {
-    const u = currentUnit();
-    $("qty").value = u.id === "g" ? (num(data.default_amount_g) || 100) : 1;
-    renderQuick(); render();
-  });
-
-  function status(t, err) { const s = $("status"); s.textContent = t; s.classList.toggle("err", !!err); }
-  function updateButtons(busy) {
-    $("analyze").disabled = !sample || !file || busy;
-    $("stop").hidden = !busy;
-  }
-
-  const PROMPT = (extra) => `이 사진 속 음식 또는 포장식품을 알아보고 영양정보를 JSON 하나로만 답하세요.
-
-규칙:
-- 포장지의 영양성분표(영양정보)가 읽히면 그 숫자를 사용하고 source는 "label". 표가 1회 제공량·총 내용량·100g 중 어느 기준이든 반드시 100g당 값으로 환산해서 per100g에 넣으세요.
-- 표가 보이지 않으면 제품명이나 음식 종류로 일반적인 값을 추정하고 source는 "estimate".
-- 음료처럼 ml 단위면 1ml = 1g으로 보세요.
-- 모르는 값은 null.
-- serving_g: 1회 제공량(g), package_g: 포장 총 내용량 또는 사진 속 1인분 전체 양(g), piece_g: 낱개 하나의 무게(g, 과자 한 조각·만두 한 개·사과 한 개 등), piece_name: 낱개를 세는 말("개","조각","알" 등).
-- default_amount_g: 사진 속 양을 보고 추정한 실제 양(g).
-- name은 한국어로, 제품이면 제품명. brand는 제조사나 브랜드(모르면 "").
-- notes에는 추정 근거나 주의할 점을 한국어 한두 문장으로.
-- 음식이 아니면 is_food를 false로 하고 notes에 무엇이 보이는지 적으세요.
-${extra ? `\n사용자 추가 설명: ${extra}\n` : ""}
-형식 (예시 값):
-{"is_food":true,"name":"새우깡","brand":"농심","kind":"packaged","source":"label","confidence":"high","per100g":{"kcal":500,"carb_g":66,"sugar_g":6,"fiber_g":2,"fat_g":24,"transfat_g":0,"satfat_g":8,"protein_g":6,"sodium_mg":700},"serving_g":30,"package_g":90,"piece_name":"개","piece_g":1,"default_amount_g":90,"notes":""}
-kind는 "packaged" | "dish" | "produce", confidence는 "high" | "medium" | "low".`;
-
-  const ERR = {
-    not_granted: "Claude 사용이 허용되지 않았어요. 이 화면에서는 분석할 수 없어요.",
-    sampling_disabled: "이 계정에서는 Claude를 쓸 수 없어요.",
-    rate_limited: "요청이 많아요. 잠시 뒤에 다시 눌러 주세요.",
-    session_expired: "다시 로그인한 뒤 시도해 주세요.",
-    image_rejected: "이 사진은 쓸 수 없어요. 20MB 이하의 JPG·PNG·WebP 사진으로 다시 올려 주세요.",
-    images_unavailable: "이 화면에서는 사진을 보낼 수 없어요.",
-    refused: "이 사진은 분석할 수 없어요. 다른 사진으로 해 보세요.",
-    invalid_json: "결과를 읽지 못했어요. 다시 눌러 주세요.",
-    empty_completion: "답이 비어 있어요. 다른 사진으로 해 보세요.",
-  };
-
-  $("analyze").addEventListener("click", async () => {
-    if (!sample || !file) return;
-    ctl = new AbortController();
-    updateButtons(true);
-    $("resultPane").classList.add("busy");
-    status("사진을 보고 있어요… 보통 10~40초 걸려요.");
-    try {
-      const d = await sample.json(PROMPT($("extra").value.trim()), { images: file, signal: ctl.signal });
-      if (!d || typeof d !== "object") throw { code: "invalid_json" };
-      if (d.is_food === false) {
-        status(`음식을 찾지 못했어요. ${d.notes || ""}`, true);
-      } else {
-        d.per100g = d.per100g && typeof d.per100g === "object" ? d.per100g : {};
-        setData(d);
-        status("분석이 끝났어요. 먹은 양을 정해 보세요.");
-      }
-    } catch (e) {
-      if (e?.code === "cancelled") status("멈췄어요.");
-      else status(ERR[e?.code] || "연결에 문제가 있었어요. 다시 눌러 주세요.", true);
-    } finally {
-      $("resultPane").classList.remove("busy");
-      updateButtons(false);
-    }
-  });
-  $("stop").addEventListener("click", () => ctl?.abort());
+  $("unit").addEventListener("change", () => { const u = currentUnit(); $("qty").value = u.id === "g" ? (num(data.default_amount_g) || 100) : 1; renderQuick(); render(); });
 
   setData(EXAMPLE);
+  showKeys();
+  loadNet();
+  idb.all().then((rows) => { memory = rows || []; renderMemory(); updateTeach(); }).catch(() => renderMemory());
+  if (!zx) status("바코드 인식 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침하세요.", true);
+  if (navigator.mediaDevices?.getUserMedia) startCamera();
+  else $("stageMsg").textContent = "이 브라우저에서는 카메라를 쓸 수 없어요. Edge나 Chrome으로 열어 주세요.";
 
-  (async () => {
-    const s = window.claude?.use ? await window.claude.use("sample") : null;
-    const lim = s ? await s.limits().catch(() => null) : null;
-    if (s && lim?.images) { sample = s; updateButtons(); }
-    else status("이 화면에서는 사진 분석을 쓸 수 없어요. claude.ai에서 열어 주세요.", true);
-  })();
+  // test hook (console): nutricam.barcode("8801649120355")
+  window.nutricam = { barcode: findByBarcode, name: findByName,
+    scores: (c) => net && memory.map((p) => ({ name: p.name, score: Math.max(...p.photos.map((ph) => photoScore(ph, fingerprints(c, c.width, c.height)))) })) };
 })();
 </script>
+</body>
+</html>
